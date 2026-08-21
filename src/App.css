@@ -9,12 +9,16 @@
 }
 *{box-sizing:border-box;}
 html,body{margin:0;padding:0;}
+html{ width:100%; overflow-x:hidden; }
 body{
+  width:100%;
   min-height:100vh;
   font-family:'Manrope', sans-serif;
   display:flex;
   justify-content:center;
+  overflow-x:hidden;
 }
+#root{ width:100%; margin:0; padding:0; max-width:none; }
 
 /* ===== Compartilhado entre telas (campos de formulário e botão fixo) ===== */
 .field{ margin-bottom:16px; }
@@ -39,7 +43,7 @@ input::placeholder, textarea::placeholder{ color:#b9ab8c; font-weight:500; }
 .fab{
   position:fixed; left:0; right:0; bottom:0;
   display:flex; justify-content:center;
-  padding:16px 22px 26px;
+  padding:16px 22px calc(26px + env(safe-area-inset-bottom));
   background:linear-gradient(180deg, transparent, #051619 55%);
   z-index:10;
 }
