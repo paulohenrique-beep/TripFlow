@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { supabase } from "./supabase";
+import { useState, useEffect } from 'react';
 import './theme.css';
 import './OrganizadorApp.css';
 import { usePasseios } from './store';
@@ -9,10 +10,86 @@ import { CadeiraIcon, gerarAssentos, parsePreco, agruparEmFileiras } from './uti
 // a única "ponte" entre os dois é o link que o organizador divulga (/passeio/:id)
 // e os dados salvos em `usePasseios()`, que os dois apps leem/gravam.
 function OrganizadorApp() {
+
+  const [email, setEmail] = useState('');
+  const [senha, setSenha] = useState('');
+  const [erroLogin, setErroLogin] = useState('');
+  const [carregandoLogin, setCarregandoLogin] = useState(false);
+
+  async function entrar() {
+    setErroLogin('');
+    setCarregandoLogin(true);
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email,
+      password: senha,
+    });
+
+    setCarregandoLogin(false);
+
+    if (error) {
+      setErroLogin('E-mail ou senha incorretos.');
+      console.error(error);
+      return;
+    }
+
+    setTela('painel');
+  }
   const [tela, setTela] = useState('login'); // 'login' | 'painel' | 'novo' | 'gerenciar' | 'editar' | 'assentos' | 'passageiros' | 'embarque' | 'financeiro'
 
   // Lista de passeios do vendedor — vem do "banco" compartilhado (hoje é o localStorage)
   const [passeios, setPasseios] = usePasseios();
+
+  useEffect(() => {
+  async function carregarPasseios() {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) return;
+
+    const { data: usuario } = await supabase
+      .from('usuarios')
+      .select('id')
+      .eq('auth_id', user.id)
+      .single();
+
+    if (!usuario) return;
+
+    const { data, error } = await supabase
+      .from('passeios')
+      .select('*')
+      .eq('organizador_id', usuario.id)
+      .order('criado_em', { ascending: false });
+
+    if (error) {
+      console.error('Erro ao carregar passeios:', error);
+      return;
+    }
+
+    console.log('Passeios carregados do Supabase:', data);
+
+    setPasseios(
+  data.map((p) => ({
+    id: p.id,
+    nome: p.nome,
+    origem: '',
+    destino: p.destino,
+    data: p.data_passeio,
+    hora: p.horario_saida,
+    preco: Number(p.preco),
+    vagasTotal: p.total_vagas,
+    vagasVendidas: 0,
+    valorVendido: 0,
+    descricao: p.descricao || '',
+    incluidos: {},
+    foto: p.foto || '',
+    pontosEmbarque: [],
+    passageiros: [],
+  }))
+);
+  }
+
+  carregarPasseios();
+}, []);
 
   // Qual passeio está sendo visualizado na tela "Gerenciar"
   const [passeioSelecionadoId, setPasseioSelecionadoId] = useState(null);
@@ -34,17 +111,19 @@ function OrganizadorApp() {
 
   // Dados do formulário "novo passeio", enquanto o vendedor está preenchendo
   const [novoPasseio, setNovoPasseio] = useState({
-    nome: '', origem: '', destino: '', data: '', hora: '', preco: '', vagasTotal: '', descricao: '', foto: '',
+    nome: '', origem: '', destino: '', data: '', hora: '', preco: '', vagasTotal: '', descricao: '', foto: '',fotoArquivo: '',
   });
 
   const [incluidos, setIncluidos] = useState({
     transporte: true, guia: true, alimentacao: false, outros: false,
   });
 
-  function atualizarCampo(campo, valor) {
-    setNovoPasseio({ ...novoPasseio, [campo]: valor });
-  }
-
+ function atualizarCampo(campo, valor) {
+  setNovoPasseio((prev) => ({
+    ...prev,
+    [campo]: valor,
+  }));
+}
   function alternarIncluido(chave) {
     setIncluidos({ ...incluidos, [chave]: !incluidos[chave] });
   }
@@ -81,40 +160,145 @@ function OrganizadorApp() {
   }
 
   // Lê o arquivo de imagem escolhido e transforma em algo que o navegador consegue exibir
-  function handleFoto(e) {
-    const arquivo = e.target.files[0];
-    if (!arquivo) return;
-    const leitor = new FileReader();
-    leitor.onload = () => atualizarCampo('foto', leitor.result);
-    leitor.readAsDataURL(arquivo);
+function handleFoto(e) {
+  const arquivo = e.target.files[0];
+
+  console.log('Arquivo selecionado:', arquivo);
+
+  if (!arquivo) return;
+
+  atualizarCampo('fotoArquivo', arquivo);
+
+  const url = URL.createObjectURL(arquivo);
+  atualizarCampo('foto', url);
+}
+
+  async function salvarPasseio(e) {
+  e.preventDefault();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const { data: usuario, error: erroUsuario } = await supabase
+  .from('usuarios')
+  .select('id')
+  .eq('auth_id', user.id)
+  .single();
+
+if (erroUsuario || !usuario) {
+  console.error('Erro ao buscar usuário:', erroUsuario);
+  alert('Perfil do organizador não encontrado.');
+  return;
+}
+
+  if (!user) {
+    alert('Você precisa estar logado.');
+    return;
   }
 
-  function salvarPasseio(e) {
-    e.preventDefault();
-    const novo = {
-      id: Date.now(),
-      nome: novoPasseio.nome,
-      origem: novoPasseio.origem,
-      destino: novoPasseio.destino,
-      data: novoPasseio.data,
-      hora: novoPasseio.hora,
-      preco: novoPasseio.preco,
-      vagasTotal: Number(novoPasseio.vagasTotal) || 0,
-      vagasVendidas: 0,
-      valorVendido: 0,
-      descricao: novoPasseio.descricao,
-      incluidos: { ...incluidos },
-      foto: novoPasseio.foto,
-      pontosEmbarque: [],
-      passageiros: [], // começa vazio — só ganha gente quando alguém pagar de verdade
-    };
-    setPasseios([novo, ...passeios]); // o novo passeio vira o "próximo passeio"
-    setNovoPasseio({ nome: '', origem: '', destino: '', data: '', hora: '', preco: '', vagasTotal: '', descricao: '', foto: '' });
-    setTela('painel');
+  let fotoUrl = '';
+
+  console.log('Arquivo selecionado:', novoPasseio.fotoArquivo);
+
+  if (!novoPasseio.fotoArquivo) {
+  console.log('ERRO: fotoArquivo está vazio antes do upload');
+  return;
+}
+
+console.log('OK: fotoArquivo chegou no salvarPasseio');
+
+if (novoPasseio.fotoArquivo) { 
+  const nomeArquivo = `${Date.now()}-${novoPasseio.fotoArquivo.name}`;
+  
+  const { error: erroUpload } = await supabase.storage
+    .from('passeios')
+    .upload(nomeArquivo, novoPasseio.fotoArquivo);
+
+  if (erroUpload) {
+    console.error('Erro ao enviar imagem:', erroUpload);
+    alert('Erro ao enviar a imagem.');
+    return;
   }
+
+  const { data: urlData } = supabase.storage
+    .from('passeios')
+    .getPublicUrl(nomeArquivo);
+
+  fotoUrl = urlData.publicUrl;
+}
+
+  const { data, error } = await supabase
+    .from('passeios')
+    .insert({
+      organizador_id: usuario.id,
+      nome: novoPasseio.nome,
+      destino: novoPasseio.destino,
+      data_passeio: novoPasseio.data.includes('/')
+  ? novoPasseio.data.split('/').reverse().join('-')
+  : novoPasseio.data,
+      horario_saida: novoPasseio.hora,
+      preco: Number(novoPasseio.preco),
+      total_vagas: Number(novoPasseio.vagasTotal) || 0,
+      descricao: novoPasseio.descricao,
+      foto: fotoUrl,
+    })
+    .select()
+    .single();
+
+  if (error) {
+    console.error('Erro ao salvar passeio:', error);
+    alert('Erro ao salvar o passeio.');
+    return;
+  }
+
+  console.log('Passeio salvo no Supabase:', data);
+
+  const novo = {
+    id: data.id,
+    nome: data.nome,
+    origem: novoPasseio.origem,
+    destino: data.destino,
+    data: data.data_passeio,
+    hora: data.horario_saida,
+    preco: data.preco,
+    vagasTotal: data.total_vagas,
+    vagasVendidas: 0,
+    valorVendido: 0,
+    descricao: data.descricao,
+    incluidos: { ...incluidos },
+    foto: novoPasseio.foto,
+    pontosEmbarque: [],
+    passageiros: [],
+  };
+
+  setPasseios([novo, ...passeios]);
+
+  setNovoPasseio({
+    nome: '',
+    origem: '',
+    destino: '',
+    data: '',
+    hora: '',
+    preco: '',
+    vagasTotal: '',
+    descricao: '',
+    foto: '',
+    fotoArquivo: ''
+  });
+
+  setTela('painel');
 
   const proximoPasseio = passeios[0];
-  const passeioGerenciado = passeios.find((p) => p.id === passeioSelecionadoId);
+const passeioGerenciado = passeios.find(
+  (p) => p.id === passeioSelecionadoId
+);
+}
+
+const proximoPasseio = passeios[0];
+const passeioGerenciado = passeios.find(
+  (p) => p.id === passeioSelecionadoId
+);
 
   function abrirGerenciar(id) {
     setPasseioSelecionadoId(id);
@@ -188,7 +372,14 @@ function OrganizadorApp() {
                   <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h13A2.5 2.5 0 0 1 21 6.5v11A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-11Z" />
                   <path d="m4 6.5 8 6 8-6" />
                 </svg>
-                <input id="email" type="email" placeholder="seu@email.com" autoComplete="email" />
+               <input
+                     id="email"
+                     type="email"
+                     placeholder="seu@email.com"
+                     autoComplete="email"
+                     value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                   />         
               </div>
             </div>
             <div className="field">
@@ -198,17 +389,36 @@ function OrganizadorApp() {
                   <rect x="4" y="10.5" width="16" height="9.5" rx="2" />
                   <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
                 </svg>
-                <input id="senha" type="password" placeholder="••••••••" autoComplete="current-password" />
+                <input
+  id="senha"
+  type="password"
+  placeholder="••••••••"
+  autoComplete="current-password"
+  value={senha}
+  onChange={(e) => setSenha(e.target.value)}
+/>
               </div>
             </div>
 
             <div className="divider"></div>
 
-            <button className="entrar" type="submit" onClick={() => setTela('painel')}>
-              Entrar <span>→</span>
-            </button>
+            
             <a className="forgot" href="#">Esqueci minha senha</a>
           </form>
+          <button
+  className="entrar"
+  type="button"
+  onClick={entrar}
+  disabled={carregandoLogin}
+>
+  {carregandoLogin ? 'Entrando...' : 'Entrar'} <span>→</span>
+</button>
+
+{erroLogin && (
+  <p style={{ color: 'red', marginTop: '10px' }}>
+    {erroLogin}
+  </p>
+)}
 
           <p className="footnote">Conexão segura <span className="dot">·</span> Dados protegidos</p>
         </div>
