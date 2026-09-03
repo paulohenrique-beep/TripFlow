@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState,useEffect } from 'react';
+import { supabase } from './supabase';
 import { useParams } from 'react-router-dom';
 import './theme.css';
 import './ClienteApp.css';
@@ -10,16 +11,105 @@ import { CadeiraIcon, QRCodeFake, gerarAssentos, parsePreco, agruparEmFileiras, 
 // a única coisa que os dois compartilham são os dados salvos em `usePasseios()`.
 function ClienteApp() {
   const { id } = useParams();
-  const [passeios, setPasseios] = usePasseios();
-  const passeio = passeios.find((p) => String(p.id) === String(id));
+const [passeios, setPasseios] = usePasseios();
+const [passeio, setPasseio] = useState(null);
+const [carregandoPasseio, setCarregandoPasseio] = useState(true);
+
+useEffect(() => {
+  async function carregarPasseio() {
+   const { data, error } = await supabase
+  .from('passeios')
+  .select('*')
+  .eq('id', id)
+  .maybeSingle();
+
+    if (error) {
+      console.error('Erro ao carregar passeio:', error);
+      setCarregandoPasseio(false);
+      return;
+    }
+
+    setPasseio({
+      id: data.id,
+      nome: data.nome,
+      origem: '',
+      destino: data.destino,
+      data: data.data_passeio,
+      hora: data.horario_saida,
+      preco: String(data.preco),
+      vagasTotal: data.total_vagas,
+      vagasVendidas: 0,
+      valorVendido: 0,
+      descricao: data.descricao || '',
+      incluidos: {},
+      foto: data.foto || '',
+      pontosEmbarque: [],
+      passageiros: [],
+    });
+
+    setCarregandoPasseio(false);
+  }
+
+  carregarPasseio();
+}, [id]);
+
+useEffect(() => {
+  async function carregarAssentos() {
+    if (!id) return;
+
+    const { data, error } = await supabase
+      .from('assentos')
+      .select('*')
+      .eq('passeio_id', id)
+      .order('numero', { ascending: true });
+
+    if (error) {
+      console.error('Erro ao carregar assentos:', error);
+      return;
+    }
+
+    console.log('Assentos carregados:', data);
+    setAssentosDisponiveis(data || []);
+  }
+
+  carregarAssentos();
+}, [id]);
+
+useEffect(() => {
+  async function carregarReservas() {
+    if (!id) return;
+
+    const { data, error } = await supabase
+      .from('reservas')
+      .select('*')
+      .eq('passeio_id', id)
+      .eq('status', 'confirmada');
+
+    if (error) {
+      console.error('Erro ao carregar reservas:', error);
+      return;
+    }
+
+    console.log('Reservas carregadas:', data);
+    setReservas(data || []);
+  }
+
+  carregarReservas();
+}, [id]);
 
   const [tela, setTela] = useState('detalhes'); // 'detalhes' | 'quantidade' | 'assentos' | 'embarque' | 'resumo' | 'pagamento' | 'aprovado' | 'ingresso'
   const [qtd, setQtd] = useState(1);
   const [assentosSelecionados, setAssentosSelecionados] = useState([]); // números dos assentos escolhidos
+  const [assentosDisponiveis, setAssentosDisponiveis] = useState([]);
+  const [reservas, setReservas] = useState([]);
   const [dadosPassageiros, setDadosPassageiros] = useState({}); // { [numeroAssento]: { nome, telefone } }
   const [pontoEmbarque, setPontoEmbarque] = useState('');
   const [metodoPagamento, setMetodoPagamento] = useState('pix'); // 'pix' | 'cartao'
   const [ingressoConfirmado, setIngressoConfirmado] = useState(null); // passageiros confirmados após pagamento
+
+  if (carregandoPasseio) {
+  return <div>Carregando passeio...</div>;
+}
 
   // Link inválido, passeio removido ou id incorreto
   if (!passeio) {
@@ -72,30 +162,74 @@ function ClienteApp() {
     assentosSelecionados.every((n) => (dadosPassageiros[n]?.nome || '').trim() !== '');
 
   // Ao "pagar", os passageiros entram de fato no passeio — o organizador vê isso na hora
-  function confirmarPagamento(e) {
-    e.preventDefault();
-    const novosPassageiros = assentosSelecionados.map((numero) => ({
-      nome: dadosPassageiros[numero]?.nome || 'Passageiro',
-      telefone: dadosPassageiros[numero]?.telefone || '',
-      assento: numero,
-      pago: true,
-      embarcado: false,
-      codigo: gerarCodigoIngresso(),
-      pontoEmbarque,
-    }));
-    setPasseios(passeios.map((p) =>
+  async function confirmarPagamento(e) {
+    const { data: sessao } = await supabase.auth.getSession();
+
+console.log('Sessão do cliente:', sessao);
+
+  e.preventDefault();
+
+  const novasReservas = assentosSelecionados.map((numero) => {
+    const assento = assentosDisponiveis.find(
+      (a) => a.numero === numero
+    );
+
+    return {
+      passeio_id: passeio.id,
+      assento_id: assento.id,
+      nome_cliente: dadosPassageiros[numero]?.nome || 'Passageiro',
+      cpf_cliente: dadosPassageiros[numero]?.cpf || '',
+      telefone_cliente: dadosPassageiros[numero]?.telefone || '',
+      email_cliente: dadosPassageiros[numero]?.email || '',
+      status: 'confirmada',
+    };
+  });
+
+  const { error } = await supabase
+  .from('reservas')
+  .insert(novasReservas);
+
+
+  if (error) {
+    console.error('Erro ao salvar reserva:', error);
+    alert('Erro ao confirmar a reserva.');
+    return;
+  }
+
+  console.log('Reservas salvas no Supabase!');
+
+  const novosPassageiros = assentosSelecionados.map((numero) => ({
+    nome: dadosPassageiros[numero]?.nome || 'Passageiro',
+    telefone: dadosPassageiros[numero]?.telefone || '',
+    assento: numero,
+    pago: true,
+    embarcado: false,
+    codigo: gerarCodigoIngresso(),
+    pontoEmbarque,
+  }));
+
+  setPasseios(
+    passeios.map((p) =>
       p.id === passeio.id
         ? {
             ...p,
-            vagasVendidas: p.vagasVendidas + novosPassageiros.length,
-            valorVendido: p.valorVendido + novosPassageiros.length * precoUnit,
-            passageiros: [...(p.passageiros || []), ...novosPassageiros],
+            vagasVendidas:
+              p.vagasVendidas + novosPassageiros.length,
+            valorVendido:
+              p.valorVendido +
+              novosPassageiros.length * precoUnit,
+            passageiros: [
+              ...(p.passageiros || []),
+              ...novosPassageiros,
+            ],
           }
         : p
-    ));
-    setIngressoConfirmado(novosPassageiros);
-    setTela('aprovado');
-  }
+    )
+  );
+
+  setIngressoConfirmado(novosPassageiros);
+  setTela('aprovado');
+}
 
   return (
     <>
@@ -212,8 +346,14 @@ function ClienteApp() {
       )}
 
       {tela === 'assentos' && (() => {
-        const ocupados = new Set((passeio.passageiros || []).map((p) => p.assento));
-        const assentos = gerarAssentos(passeio.vagasTotal);
+        const assentos = assentosDisponiveis;
+
+        const ocupados = new Set(
+  assentosDisponiveis
+    .filter((assento) => assento.status === 'ocupado')
+    .map((assento) => assento.numero)
+);
+
         const linhas = agruparEmFileiras(assentos);
 
         return (
