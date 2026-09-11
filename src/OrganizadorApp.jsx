@@ -89,7 +89,7 @@ function OrganizadorApp() {
   }
 
   carregarPasseios();
-}, []);
+  }, [tela]);
 
   // Qual passeio está sendo visualizado na tela "Gerenciar"
   const [passeioSelecionadoId, setPasseioSelecionadoId] = useState(null);
